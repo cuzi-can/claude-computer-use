@@ -1,17 +1,18 @@
-"""Hold the right Ctrl key for two seconds, speak, let go: what was said is typed into the Claude Code chat and sent.
-If no chat is open, Claude does it invisibly by itself (alone.py) and the panel shows the answer. Pressing the right Ctrl key again stops it, the mouse in the top left corner too.
+"""Hold the right Ctrl key for two seconds, speak, let go: Claude does what was said.
+It works invisibly in a session of its own (alone.py), also while a Claude Code chat is open or busy, and the panel shows the answer. Pressing the right Ctrl key again stops it, the mouse in the top left corner too.
 
   voice.py          runs in the background (start it with pythonw)
   voice.py stop     ends it
 
+The icon next to the clock opens a box to type a request instead. It is treated like a spoken one.
 Esc while speaking throws it away. The microphone is only open while the key is held. The speech is turned into text on this computer, no sound is saved or sent.
-It only types when the box of the chat is empty and waiting. Otherwise, for example when Claude Code asks a question, nothing is typed and the text goes to the clipboard.
+With "chat": true in voice.json the request is typed into the open Claude Code chat instead, if there is one. It only types when the box of the chat is empty and waiting. Otherwise, for example when Claude Code asks a question, nothing is typed and the text goes to the clipboard.
 Settings: voice.json"""
 import sys, os, json, time, threading, subprocess, ctypes as C
 from ctypes import wintypes as W
 import numpy as np
-import alone
-HERE = os.path.dirname(os.path.abspath(__file__)); CONF = dict(session='', hold=2.0, longest=120, model='small.en', words='Claude, Discord, Steam, Firefox, GitHub, Downloads', tail=f'[spoken; for apps use Computer Use: {os.path.join(HERE, "desk.py")}]')
+import alone, tray
+HERE = os.path.dirname(os.path.abspath(__file__)); CONF = dict(chat=False, session='', hold=2.0, longest=120, model='small.en', words='Claude, Discord, Steam, Firefox, GitHub, Downloads', tail=f'[spoken; for apps use Computer Use: {os.path.join(HERE, "desk.py")}]')
 try: CONF.update(json.load(open(os.path.join(HERE, 'voice.json'), encoding='utf-8')))
 except OSError: pass
 k, u = C.WinDLL('kernel32', use_last_error=True), C.WinDLL('user32'); u.GetForegroundWindow.restype = W.HWND; RCTRL, ESC, QUIT = 0xA3, 0x1B, 'ClaudeVoiceStop'
@@ -42,12 +43,12 @@ def find():
     q = "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine -replace '\s+', ' ')\" }"; o = subprocess.run(['powershell', '-NoProfile', '-Command', q], stdin=subprocess.DEVNULL, capture_output=True, text=True, creationflags=0x08000000).stdout.split('\n'); p = [x.split(' ', 1) for x in o if len(x.split()) > 1 and '--ant-search-server' not in x and '--strict-mcp-config' not in x]; mine = [x for x in p if CONF['session'] and CONF['session'] in x[1]] or (p if len(p) == 1 else [])
     if len(mine) != 1: raise NoChat('This chat is not open.' if not p else 'More than one chat is open, and none of them is the right one.')
     return int(mine[0][0])
-def say(pid, text, enter=True):
+def say(pid, text, enter=True, typed=False):
     text = ' '.join(''.join(c if c.isprintable() else ' ' for c in text).split())
     if text[:1] in '!/#@&': text = 'Voice: ' + text  # never a command
     with Chat(pid) as c:
         if not c.ready(): raise Busy('The chat is waiting for something else.')
-        c.keys(text + ' ' + CONF['tail']); time.sleep(.6); i, r = c.rows()
+        c.keys(text + ' ' + (CONF['tail'].replace('[spoken', '[typed', 1) if typed else CONF['tail'])); time.sleep(.6); i, r = c.rows()
         if ''.join(CONF['tail'][-14:].split()) not in ''.join(''.join(r.values()).split()): raise Busy('The text did not arrive in the chat.')
         if enter: c.keys('\r', 13)
 
@@ -92,23 +93,43 @@ def main():
         S['hide'] = time.time() + hide if hide else 0; u.ShowWindow(h, 4); u.SetWindowPos(h, W.HWND(-1), 0, 0, 0, 0, 0x13); back(w)
     def gone(): bar.place_forget(); u.ShowWindow(h, 0); S['hide'] = 0
     down = lambda v: u.GetAsyncKeyState(v) & 0x8000
-    def work(a, rate):
+    def work(a, rate, typed=''):
         try:
-            t = hear(a, rate)
+            t = typed or hear(a, rate)
             if S['cancel']: return r.after(0, lambda: finish('Stopped', 'Nothing was sent.'))
             if not t: return r.after(0, lambda: finish('Nothing heard', 'Nothing was sent.'))
-            try: say(find(), t); r.after(0, lambda: finish('Sent', t))
+            try:
+                if not CONF['chat']: raise NoChat()
+                say(find(), t, typed=bool(typed)); r.after(0, lambda: finish('Sent', t))
             except NoChat:
                 r.after(0, lambda: show('Working on it...  (right Ctrl stops it)', t, 4))
-                try: d = alone.ask(t); r.after(0, lambda: finish('Done', d, 10))
+                try: d = alone.ask(t + '\n(This request was typed, not spoken.)' if typed else t); r.after(0, lambda: finish('Done', d, 10))
                 except alone.Failed as e: m = str(e); r.after(0, lambda: finish('Not finished', m, 10))
             except Busy as e: m = str(e); r.after(0, lambda: (r.clipboard_clear(), r.clipboard_append(t), finish('Not sent: ' + m, 'It is in the clipboard:  ' + t, 7)))
         except Exception as e: m = f'{type(e).__name__}: {e}'; r.after(0, lambda: finish('Something went wrong, nothing was sent', m[:160], 8))
     def finish(a, b, s=3.5): S['state'] = 'idle'; show(a, b, s, True)
+    # the box for typing. The icon only sets a flag, because Tk belongs to this thread
+    BW, BH, HINT = 460, 164, 'Enter sends, Esc closes'; q = tk.Toplevel(r); q.withdraw(); q.overrideredirect(True); q.attributes('-topmost', True); q.title('Claude'); q.configure(bg='#e8722a'); qf = tk.Frame(q, bg='#15161d'); qf.place(x=2, y=2, width=BW-4, height=BH-4)
+    tk.Label(qf, text='What should Claude do?', bg='#15161d', fg='#e8722a', font=('Segoe UI Semibold', 14), anchor='w').place(x=16, y=8, width=BW-40)
+    entry = tk.Text(qf, bg='#23242e', fg='#e8e8ec', insertbackground='#e8e8ec', font=('Segoe UI', 11), relief='flat', wrap='word', padx=8, pady=6, undo=True); entry.place(x=16, y=42, width=BW-36, height=72)
+    hint = tk.Label(qf, text=HINT, bg='#15161d', fg='#9a9aa4', font=('Segoe UI', 9), anchor='w'); hint.place(x=16, y=126, width=BW-140)
+    def close_box(*_): q.withdraw(); return 'break'
+    def open_box():
+        if q.state() == 'normal': close_box(); return
+        a = W.RECT(); u.SystemParametersInfoW(0x30, 0, C.byref(a), 0); hint['text'] = HINT; q.geometry(f'{BW}x{BH}+{a.right-BW-12}+{a.bottom-BH-12}'); q.deiconify(); q.lift(); q.update_idletasks(); u.SetForegroundWindow(W.HWND(u.GetParent(q.winfo_id()) or q.winfo_id())); q.focus_force(); entry.focus_set()
+    def submit(*_):
+        t = ' '.join(entry.get('1.0', 'end').split())
+        if not t: return 'break'
+        if S['state'] in ('work', 'listen'): hint['text'] = 'Still busy. Right Ctrl stops it.'; return 'break'  # the text stays
+        entry.delete('1.0', 'end'); close_box(); S.update(state='work', cancel=False); threading.Thread(target=work, args=(None, 0, t), daemon=True).start(); return 'break'
+    tk.Button(qf, text='Send', command=submit, bg='#e8722a', fg='#15161d', activebackground='#ff8f4a', relief='flat', font=('Segoe UI Semibold', 10)).place(x=BW-100, y=122, width=80, height=28)
+    entry.bind('<Return>', submit); entry.bind('<Shift-Return>', lambda e: None); q.bind('<Escape>', close_box); S['box'] = False
+    icon = tray.Tray('Claude: click to type a request', lambda: S.update(box=True))
     def tick():
         global model
+        if S['box']: S['box'] = False; open_box()
         now, on = time.time(), down(RCTRL); st = S['state']
-        if k.WaitForSingleObject(stop, 0) == 0: alone.cancel(); r.destroy(); return
+        if k.WaitForSingleObject(stop, 0) == 0: alone.cancel(); icon.close(); r.destroy(); return
         if alone.running() and not alone.stopped: p = W.POINT(); u.GetCursorPos(C.byref(p)); p.x <= 2 and p.y <= 2 and threading.Thread(target=alone.cancel, daemon=True).start()
         if st == 'work' and on and not S['was']: S['cancel'] = True  # pressed again, not still held
         S['was'] = on

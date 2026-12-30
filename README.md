@@ -10,6 +10,8 @@ An unofficial hobby project, not affiliated with or endorsed by Anthropic.
 ## What it does
 
 - **Voice:** hold right Ctrl for two seconds, speak, let go. Speech becomes text on your own computer.
+- **Typing:** click the orange cursor icon next to the clock (under "Show hidden icons") and type the request instead.
+- **A session of its own:** it runs next to an open Claude Code chat, without waiting for it.
 - **Works in the background:** clicks, typing and scrolling go straight to the window, so your mouse and keyboard stay free. An orange cursor shows where Claude is.
 - **Moves files** between folder windows and the desktop without your mouse. It never replaces an existing file there.
 - **Drags** other things, hovers, and presses key combinations.
@@ -34,19 +36,20 @@ The first voice command downloads the speech model. To start it with Windows, pu
 | | |
 |---|---|
 | Give a command | Hold right Ctrl for two seconds, speak, let go |
+| Type a command | Click the icon next to the clock, type, Enter |
 | Cancel while speaking | Esc |
 | Stop Claude while it works | Tap right Ctrl, or push the mouse into the top left corner |
 | Without voice | `python alone.py "which windows are open?"` |
 | End it | `python voice.py stop` |
 
-If exactly one Claude Code chat is open in a console window, your words are typed into that chat instead.
+It handles one request at a time. To have requests typed into an open Claude Code chat instead, set `"chat": true` (see below). That needs exactly one chat open in a console window; otherwise it works on its own as usual.
 
 ## Settings
 
 Create `voice.json` next to `voice.py`. Everything is optional:
 
 ```json
-{ "hold": 2.0, "longest": 120, "model": "small.en", "words": "names it should recognize, separated by commas" }
+{ "hold": 2.0, "longest": 120, "model": "small.en", "chat": false, "words": "names it should recognize, separated by commas" }
 ```
 
 ## Shell access (off by default)
@@ -81,6 +84,7 @@ Without it, Claude can only use apps that are already open. To let it open apps 
 | | |
 |---|---|
 | `voice.py` | Key, microphone, speech to text, panel |
+| `tray.py` | The icon next to the clock |
 | `alone.py` | Starts Claude invisibly for one request |
 | `desk_mcp.py` | The tools that Claude gets (MCP server) |
 | `desk.py` | Windows, pictures, clicks, keys, permissions |
