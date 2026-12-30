@@ -1,4 +1,4 @@
-"""desk.py as an MCP server, for the Claude that alone.py starts. It can do what desk.py can, where every app is asked for as always, and run PowerShell, which never asks (the person wanted it so). Every command is written to log.txt."""
+"""desk.py as an MCP server, for the Claude that alone.py starts. It can do what desk.py can, where every app is asked for as always, and run PowerShell if voice.json says "shell": true. That never asks, and every command is written to log.txt."""
 import sys, os, io, json, time, base64, tempfile, subprocess
 import desk
 from PIL import Image
@@ -15,6 +15,10 @@ TOOLS = [tool('windows', 'List the open windows as program: title', []),
          tool('key', 'Press one key (enter, tab, esc, f5...), or with front a combination (ctrl+s)', ['app', 'key'], app=APP, key=S, front=B),
          tool('scroll', 'Scroll at x y of the last picture. Negative lines: down', ['app', 'x', 'y', 'lines'], app=APP, x=I, y=I, lines=I, front=B),
          tool('shell', 'Run a PowerShell 5.1 command as the user, starting in the home folder. Opens apps too: Start-Process with a path, a link or shell:AppsFolder\\<AppID> from Get-StartApps. Stops after 2 minutes. An app needs a moment before its window is there.', ['command'], command=S)]
+def shell_on():  # off unless the person turned it on
+    try:
+        with open(os.path.join(desk.HERE, 'voice.json'), encoding='utf-8') as f: return json.load(f).get('shell') is True
+    except (OSError, ValueError, AttributeError): return False
 def text(t, bad=False): return {'content': [{'type': 'text', 'text': t}], 'isError': bad}
 def shot(app):
     f, file = tempfile.mkstemp('.png'); os.close(f)
@@ -36,7 +40,9 @@ def shell(command):
     return text((t or 'no output') + late, bool(late or p.returncode))
 def call(name, a):
     if name == 'windows': return text(desk.run(['windows']))
-    if name == 'shell': return shell(a['command'])
+    if name == 'shell':
+        if not shell_on(): raise desk.Stop('the shell is turned off')
+        return shell(a['command'])
     app = a['app']
     if name == 'shot': return shot(app)
     front = ['--front'] if a.get('front') else []
@@ -52,7 +58,7 @@ def call(name, a):
     return text(desk.run([name, app, *rest, *front]))
 def answer(m):
     if m['method'] == 'initialize': return {'protocolVersion': m['params']['protocolVersion'], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'desk', 'version': '1'}}
-    if m['method'] == 'tools/list': return {'tools': TOOLS}
+    if m['method'] == 'tools/list': return {'tools': [t for t in TOOLS if t['name'] != 'shell' or shell_on()]}
     if m['method'] == 'tools/call':
         try: return call(m['params']['name'], m['params'].get('arguments') or {})
         except desk.Stop as e: return text(f'STOPPED: {e}', True)

@@ -5,7 +5,7 @@ Voice-controlled computer use for Windows, powered by [Claude Code](https://clau
 An unofficial hobby project, not affiliated with or endorsed by Anthropic.
 
 > [!WARNING]
-> **Claude can run any PowerShell command with your user rights, without asking.** A misheard word, or text on a web page that tricks the model, can lead to a real command. It is told not to delete, install, send or change settings unless you clearly ask, but that is an instruction and not a hard block. To remove the shell, delete the `tool('shell', ...)` entry and the `if name == 'shell'` line in `desk_mcp.py`.
+> Claude acts in your apps on its own. A misheard word, or text on a web page that tricks the model, can lead to a real action. It is told not to delete, send, buy or change settings unless you clearly ask, but that is an instruction and not a hard block.
 
 ## What it does
 
@@ -13,7 +13,7 @@ An unofficial hobby project, not affiliated with or endorsed by Anthropic.
 - **Works in the background:** clicks, typing and scrolling go straight to the window, so your mouse and keyboard stay free. An orange cursor shows where Claude is.
 - **Moves files** between folder windows and the desktop without your mouse. It never replaces an existing file there.
 - **Drags** other things, hovers, and presses key combinations.
-- **Opens apps** and runs PowerShell commands.
+- **Opens apps** and runs PowerShell commands, if you turn that on (see below).
 - **Asks before it controls an app** for the first time. Terminals and password managers are blocked as windows.
 
 ## Install
@@ -36,7 +36,7 @@ The first voice command downloads the speech model. To start it with Windows, pu
 | Give a command | Hold right Ctrl for two seconds, speak, let go |
 | Cancel while speaking | Esc |
 | Stop Claude while it works | Tap right Ctrl, or push the mouse into the top left corner |
-| Without voice | `python alone.py "open Notepad"` |
+| Without voice | `python alone.py "which windows are open?"` |
 | End it | `python voice.py stop` |
 
 If exactly one Claude Code chat is open in a console window, your words are typed into that chat instead.
@@ -48,6 +48,16 @@ Create `voice.json` next to `voice.py`. Everything is optional:
 ```json
 { "hold": 2.0, "longest": 120, "model": "small.en", "words": "names it should recognize, separated by commas" }
 ```
+
+## Shell access (off by default)
+
+Without it, Claude can only use apps that are already open. To let it open apps and run commands, add this to `voice.json`:
+
+```json
+{ "shell": true }
+```
+
+**Claude can then run any PowerShell command with your user rights, without asking.** Every command is written to `log.txt`. It applies from the next request; remove the line to turn it off again.
 
 ## Privacy
 
@@ -61,6 +71,10 @@ Create `voice.json` next to `voice.py`. Everything is optional:
 - Windows must be open and not minimized. Some apps ignore background clicks; the real mouse is used for those, and for dropping files into other apps.
 - Stopping does not undo what was already done.
 - Speech recognition is set to English.
+
+## Licence
+
+[MIT](LICENSE)
 
 ## Files
 
