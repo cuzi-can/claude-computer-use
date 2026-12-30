@@ -1,0 +1,8 @@
+# personal: permissions, settings, history
+allowed.json
+always.json
+state.json
+voice.json
+log.txt
+shot.png
+__pycache__/
