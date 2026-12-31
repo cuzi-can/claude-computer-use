@@ -1,5 +1,5 @@
 """Hold the right Ctrl key for two seconds, speak, let go: Claude does what was said.
-It works invisibly in a session of its own (alone.py), also while a Claude Code chat is open or busy, and the panel shows the answer. Pressing the right Ctrl key again stops it, the mouse in the top left corner too.
+It works invisibly in a session of its own (alone.py), also while a Claude Code chat is open or busy, and the panel shows the answer. While it works, holding the key again gives it a further request, which it gets the moment the key is let go. Pressing the key twice quickly stops everything, the mouse in the top left corner too.
 
   voice.py          runs in the background (start it with pythonw)
   voice.py stop     ends it
@@ -7,12 +7,13 @@ It works invisibly in a session of its own (alone.py), also while a Claude Code 
 The icon next to the clock opens a box to type a request instead, and a right click on it chooses between Opus and Sonnet. It is treated like a spoken one.
 Esc while speaking throws it away. The microphone is only open while the key is held. The speech is turned into text on this computer, no sound is saved or sent.
 With "chat": true in voice.json the request is typed into the open Claude Code chat instead, if there is one. It only types when the box of the chat is empty and waiting. Otherwise, for example when Claude Code asks a question, nothing is typed and the text goes to the clipboard.
+Finished answers are read aloud (speech.py), unless voice.json says "speak": false. Speaking or pressing the key twice ends that.
 Settings: voice.json"""
 import sys, os, json, time, threading, subprocess, ctypes as C
 from ctypes import wintypes as W
 import numpy as np
-import alone, tray
-HERE = os.path.dirname(os.path.abspath(__file__)); CONF = dict(gpu=True, chat=False, session='', hold=2.0, longest=120, model='small.en', words='Claude, Discord, Steam, Firefox, GitHub, Downloads', tail=f'[spoken; for apps use Computer Use: {os.path.join(HERE, "desk.py")}]')
+import alone, tray, speech
+HERE = os.path.dirname(os.path.abspath(__file__)); CONF = dict(speak=True, gpu=True, chat=False, session='', hold=2.0, longest=120, model='small.en', words='Claude, Discord, Steam, Firefox, GitHub, Downloads', tail=f'[spoken; for apps use Computer Use: {os.path.join(HERE, "desk.py")}]')
 try: CONF.update(json.load(open(os.path.join(HERE, 'voice.json'), encoding='utf-8')))
 except OSError: pass
 k, u = C.WinDLL('kernel32', use_last_error=True), C.WinDLL('user32'); u.GetForegroundWindow.restype = W.HWND; RCTRL, ESC, QUIT = 0xA3, 0x1B, 'ClaudeVoiceStop'
@@ -85,7 +86,7 @@ def main():
     def back(w):  # the panel is only looked at, whatever was in front stays there
         if w.value and u.GetForegroundWindow() != w.value: p = W.DWORD(); u.GetWindowThreadProcessId(W.HWND(u.GetForegroundWindow()), C.byref(p)); p.value == os.getpid() and u.SetForegroundWindow(w)
     r.after(50, lambda: back(front))
-    S = dict(state='idle', since=0, mic=None, hide=0, was=False, cancel=False, early=False)
+    S = dict(state='idle', since=0, mic=None, hide=0, was=False, early=False, jobs=0, gen=0, tap=0., later=None)  # jobs: requests on their way, gen: goes up with every stop
     def size(w, n): f.place_configure(width=w-4, height=n-4); head.place_configure(width=w-40); body.place_configure(width=w-40, height=n-72); r.geometry(f'{w}x{n}+{(r.winfo_screenwidth()-w)//2}+{r.winfo_screenheight()-n-90}'); r.update_idletasks()
     def fit():  # as high as the text needs, and wider when it would get too high
         w = X
@@ -100,21 +101,32 @@ def main():
         S['hide'] = time.time() + hide if hide else 0; u.ShowWindow(h, 4); u.SetWindowPos(h, W.HWND(-1), 0, 0, 0, 0, 0x13); back(w)
     def gone(): bar.place_forget(); u.ShowWindow(h, 0); S['hide'] = 0
     down = lambda v: u.GetAsyncKeyState(v) & 0x8000
-    def work(a, rate, typed=''):
+    def work(a, rate, typed='', gen=0):
         try:
             t = typed or hear(a, rate)
-            if S['cancel']: return r.after(0, lambda: finish('Stopped', 'Nothing was sent.'))
+            if gen != S['gen']: return r.after(0, lambda: finish('Stopped', 'Nothing was sent.'))
             if not t: return r.after(0, lambda: finish('Nothing heard', 'Nothing was sent.'))
             try:
                 if not CONF['chat']: raise NoChat()
                 say(find(), t, typed=bool(typed)); r.after(0, lambda: finish('Sent', t))
             except NoChat:
-                r.after(0, lambda: show('Working on it...  (right Ctrl stops it)', t, 4))
-                try: d = alone.ask(t + '\n(This request was typed, not spoken.)' if typed else t); r.after(0, lambda: finish('Done', d, 10))
+                more = alone.running(); r.after(0, lambda: note('Sent to the running one' if more else 'Working on it...  (double-tap right Ctrl to stop)', t, 4))
+                try: d = alone.ask(t + '\n(This request was typed, not spoken.)' if typed else t, gen, lambda: gen == S['gen']); d is not None and r.after(0, lambda: finish('Done', d, 10))
                 except alone.Failed as e: m = str(e); r.after(0, lambda: finish('Not finished', m, 10))
             except Busy as e: m = str(e); r.after(0, lambda: (r.clipboard_clear(), r.clipboard_append(t), finish('Not sent: ' + m, 'It is in the clipboard:  ' + t, 7)))
         except Exception as e: m = f'{type(e).__name__}: {e}'; r.after(0, lambda: finish('Something went wrong, nothing was sent', m[:160], 8))
-    def finish(a, b, s=3.5): S['state'] = 'idle'; show(a, b, s, True)
+        finally: r.after(0, lambda: S.update(jobs=S['jobs'] - 1))
+    def tell(a, b, s, whole=False):
+        show(a, b, s, whole)
+        if a == 'Done' and CONF['speak']: speech.say(f'Done.\n{b}')
+    def begin(a, rate, typed=''): S['jobs'] += 1; speech.stop(); CONF['speak'] and speech.warm(); threading.Thread(target=work, args=(a, rate, typed, S['gen']), daemon=True).start()
+    def note(a, b, s, whole=False):  # not in between while somebody speaks
+        if S['state'] == 'listen': S['later'] = (a, b, s, whole)
+        else: tell(a, b, s, whole)
+    def finish(a, b, s=3.5): note(a, b, s, True)
+    def halt():
+        S['gen'] += 1; speech.stop()
+        if S['jobs']: note('Stopping...', '', 4)
     # the box for typing. The icon only sets a flag, because Tk belongs to this thread
     BW, BH, HINT = 460, 164, 'Enter sends, Esc closes'; q = tk.Toplevel(r); q.withdraw(); q.overrideredirect(True); q.attributes('-topmost', True); q.title('Claude'); q.configure(bg='#e8722a'); qf = tk.Frame(q, bg='#15161d'); qf.place(x=2, y=2, width=BW-4, height=BH-4)
     tk.Label(qf, text='What should Claude do?', bg='#15161d', fg='#e8722a', font=('Segoe UI Semibold', 14), anchor='w').place(x=16, y=8, width=BW-40)
@@ -127,8 +139,8 @@ def main():
     def submit(*_):
         t = ' '.join(entry.get('1.0', 'end').split())
         if not t: return 'break'
-        if S['state'] in ('work', 'listen'): hint['text'] = 'Still busy. Right Ctrl stops it.'; return 'break'  # the text stays
-        entry.delete('1.0', 'end'); close_box(); S.update(state='work', cancel=False); threading.Thread(target=work, args=(None, 0, t), daemon=True).start(); return 'break'
+        if S['jobs'] or S['state'] == 'listen': hint['text'] = 'Still busy. Double-tap right Ctrl to stop.'; return 'break'  # the text stays
+        entry.delete('1.0', 'end'); close_box(); begin(None, 0, t); return 'break'
     tk.Button(qf, text='Send', command=submit, bg='#e8722a', fg='#15161d', activebackground='#ff8f4a', relief='flat', font=('Segoe UI Semibold', 10)).place(x=BW-100, y=122, width=80, height=28)
     entry.bind('<Return>', submit); entry.bind('<Shift-Return>', lambda e: None); q.bind('<Escape>', close_box); S['box'] = False
     names, tip = list(alone.MODELS), lambda: f'Claude, {alone.model()}: click to type a request'; S['news'] = None
@@ -140,28 +152,30 @@ def main():
     def tick():
         global model
         if S['box']: S['box'] = False; open_box()
-        if S['news'] and S['state'] in ('idle', 'work'): (a, b), S['news'] = S['news'], None; show(a, b, 3)
+        if S['news'] and S['state'] != 'listen': (a, b), S['news'] = S['news'], None; show(a, b, 3)
         now, on = time.time(), down(RCTRL); st = S['state']
         if k.WaitForSingleObject(stop, 0) == 0: alone.close(); icon.close(); r.destroy(); return
-        if alone.running() and not alone.stopped: p = W.POINT(); u.GetCursorPos(C.byref(p)); p.x <= 2 and p.y <= 2 and threading.Thread(target=alone.cancel, daemon=True).start()
-        if st == 'work' and on and not S['was']: S['cancel'] = True  # pressed again, not still held
+        if alone.running() and not alone.stopped: p = W.POINT(); u.GetCursorPos(C.byref(p)); p.x <= 2 and p.y <= 2 and alone.tag == S['gen'] and halt()
+        if on and not S['was'] and st == 'idle' and (S['jobs'] or speech.talking()) and now - S['tap'] < .5: halt(); S.update(state='other', tap=0.); st = 'other'  # the second of two quick presses
         S['was'] = on
-        if S['cancel'] and st == 'work' and alone.running() and not alone.stopped: threading.Thread(target=alone.cancel, daemon=True).start()
+        if alone.running() and alone.tag != S['gen'] and not alone.stopped: threading.Thread(target=alone.cancel, daemon=True).start()
         if st == 'idle' and on: S.update(state='wait', since=now, early=False)
         elif st == 'wait':
-            if not on: S['state'] = 'idle'
+            if not on: S.update(state='idle', tap=now if now - S['since'] < .4 else 0.)
             elif any(down(v) for v in range(1, 255) if v not in (0x11, RCTRL)): S['state'] = 'other'  # it is a shortcut, or a game
             elif now - S['since'] >= .4 and not S['early']: S['early'] = True; threading.Thread(target=load, daemon=True).start()  # so that it is there when the person has spoken
             elif now - S['since'] >= CONF['hold']:
-                try: S['mic'] = Mic(); S.update(state='listen', since=now); show('Listening...', 'Let go to send, Esc to cancel.\n' + S['mic'].name); bar.place(x=18, y=Y-20, width=2, height=5)
+                speech.stop()  # or the microphone would hear it
+                try: S['mic'] = Mic(); S.update(state='listen', since=now); show('Listening...', ('Let go to send it to the running one, Esc to cancel.\n' if S['jobs'] else 'Let go to send, Esc to cancel.\n') + S['mic'].name); bar.place(x=18, y=Y-20, width=2, height=5)
                 except Exception as e: S['state'] = 'other'; show('No microphone', str(e)[:160], 6)
         elif st == 'other' and not on: S['state'] = 'idle'
         elif st == 'listen':
             bar.place_configure(width=max(2, min(X - 40, int(S['mic'].loud ** .5 * 900))))
             if down(ESC): S['mic'].stop(); bar.place_forget(); S['state'] = 'other'; show('Cancelled', 'Nothing was sent.', 1.5)
-            elif not on or now - S['since'] > CONF['longest']: a, rate = S['mic'].stop(), S['mic'].rate; bar.place_forget(); S.update(state='work', cancel=False); show('Writing it down...', ''); threading.Thread(target=work, args=(a, rate), daemon=True).start()
-        if S['hide'] and now > S['hide']: gone()
-        if model is not None and S['state'] == 'idle' and now - used > 300: model = None  # gives the memory back
+            elif not on or now - S['since'] > CONF['longest']: a, rate = S['mic'].stop(), S['mic'].rate; bar.place_forget(); S['state'] = 'other' if on else 'idle'; show('Writing it down...', ''); begin(a, rate)
+        if S['later'] and S['state'] != 'listen': x, S['later'] = S['later'], None; tell(*x)
+        if S['hide'] and now > S['hide'] and not speech.talking(): gone()
+        if model is not None and S['state'] == 'idle' and not S['jobs'] and now - used > 300: model = None  # gives the memory back
         r.after(20, tick)
     threading.Thread(target=alone.warm, daemon=True).start(); r.after(20, tick); r.mainloop()
 if __name__ == '__main__':

@@ -5,6 +5,7 @@ state.json
 voice.json
 voice.json.new
 gpu/
+tts/
 log.txt
 shot.png
 __pycache__/

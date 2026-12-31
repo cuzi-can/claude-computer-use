@@ -13,10 +13,12 @@ An unofficial hobby project, not affiliated with or endorsed by Anthropic.
 - **Typing:** click the orange cursor icon next to the clock (under "Show hidden icons") and type the request instead.
 - **A session of its own:** it runs next to an open Claude Code chat, without waiting for it. It remembers earlier requests, so "now close it" works.
 - **Quick:** a Claude is already started and waiting, and it can do several clear steps in one go.
+- **Reads answers aloud (optional):** with a British voice, on your own computer.
 - **Opus or Sonnet:** right-click the icon to choose the model.
 - **Works in the background:** clicks, typing and scrolling go straight to the window, so your mouse and keyboard stay free. An orange cursor shows where Claude is.
 - **Moves files** between folder windows and the desktop without your mouse. It never replaces an existing file there.
-- **Drags** other things, hovers, and presses key combinations.
+- **Drags** other things and hovers.
+- **Uses the keyboard:** shortcuts, several keys at the same time, and keys held down.
 - **Opens apps** and runs PowerShell commands, if you turn that on (see below).
 - **Asks before it controls an app** for the first time. Terminals and password managers are blocked as windows.
 
@@ -43,6 +45,26 @@ pip install --no-user --no-deps --target gpu nvidia-cublas-cu12 "nvidia-cudnn-cu
 
 Without them it uses the processor. In the author's tests a short sentence took 0.1 to 0.2 seconds on an RTX 3080 and about 1.5 seconds on the processor.
 
+### Answers read aloud (optional)
+
+This puts [Piper](https://github.com/OHF-Voice/piper1-gpl) and the British voice Cori into the folder `tts` (about 110 MB):
+
+```
+pip install --no-user --no-deps --target tts piper-tts pathvalidate
+curl.exe -L -o tts/en_GB-cori-medium.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/cori/medium/en_GB-cori-medium.onnx
+curl.exe -L -o tts/en_GB-cori-medium.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/cori/medium/en_GB-cori-medium.onnx.json
+python speech.py "Done. Your computer can talk now."
+```
+
+It runs on the processor, which is fast enough. For an NVIDIA graphics card, also run:
+
+```
+pip install --no-user --no-deps --target tts onnxruntime-gpu==1.26.0
+pip install --no-user --no-deps --upgrade --target gpu nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10" nvidia-cuda-runtime-cu12 nvidia-cufft-cu12
+```
+
+Any other Piper voice works too: put its `.onnx` and `.onnx.json` into `tts` instead. `"speak": false` in `voice.json` turns the voice off.
+
 ### Start with Windows
 
 To start it with Windows, put a shortcut to `start-voice.vbs` into your Startup folder (`shell:startup`).
@@ -55,18 +77,19 @@ To start it with Windows, put a shortcut to `start-voice.vbs` into your Startup 
 | Type a command | Click the icon next to the clock, type, Enter |
 | Choose the model | Right-click the icon |
 | Cancel while speaking | Esc |
-| Stop Claude while it works | Tap right Ctrl, or push the mouse into the top left corner |
+| Add a request while it works | Hold right Ctrl for two seconds, speak, let go. Claude gets it at its next step |
+| Stop Claude, or the voice | Double-tap right Ctrl. While Claude works, the mouse in the top left corner stops it too |
 | Without voice | `python alone.py "which windows are open?"` |
 | End it | `python voice.py stop` |
 
-It handles one request at a time. To have requests typed into an open Claude Code chat instead, set `"chat": true` (see below). That needs exactly one chat open in a console window; otherwise it works on its own as usual.
+To have requests typed into an open Claude Code chat instead, set `"chat": true` (see below). That needs exactly one chat open in a console window; otherwise it works on its own as usual.
 
 ## Settings
 
 Create `voice.json` next to `voice.py`. Everything is optional:
 
 ```json
-{ "hold": 2.0, "longest": 120, "model": "small.en", "chat": false, "gpu": true, "words": "names it should recognize, separated by commas" }
+{ "hold": 2.0, "longest": 120, "model": "small.en", "chat": false, "gpu": true, "speak": true, "words": "names it should recognize, separated by commas" }
 ```
 
 ## Shell access (off by default)
@@ -87,7 +110,7 @@ A long chat uses more of your Claude usage and can be slower, because it is read
 
 ## Privacy
 
-- Sound is not saved or sent. The text of your request goes to Claude, with pictures of the windows it looks at, file names and command output.
+- Sound is not saved or sent, and the voice that reads answers runs on your computer too. The text of your request goes to Claude, with pictures of the windows it looks at, file names and command output.
 - Requests count towards your Claude usage. The Claude that waits costs nothing until you ask something.
 - `log.txt` keeps every action and shell command on your computer. For typed text it only notes the length.
 - `python desk.py forget` takes back all app permissions.
@@ -102,12 +125,15 @@ A long chat uses more of your Claude usage and can be slower, because it is read
 
 [MIT](LICENSE)
 
+Not part of this repository, and under their own licences: Piper (GPL-3.0) and the voice Cori, made from the [Hi-Fi Multi-Speaker English TTS Dataset](https://www.openslr.org/109/) (CC BY 4.0).
+
 ## Files
 
 | | |
 |---|---|
 | `voice.py` | Key, microphone, speech to text, panel |
 | `tray.py` | The icon next to the clock and its menu |
+| `speech.py` | Reads answers aloud |
 | `alone.py` | Starts Claude invisibly for one request |
 | `desk_mcp.py` | The tools that Claude gets (MCP server) |
 | `desk.py` | Windows, pictures, clicks, keys, permissions |

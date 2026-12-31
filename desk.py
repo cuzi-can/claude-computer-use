@@ -6,7 +6,7 @@
   desk.py hover <app> <x> <y>           for tips and menus that open by themselves
   desk.py drag  <app> <x> <y> <x2> <y2> [ctrl|shift|alt] [--to <app2>]   x2 y2 as in the picture of app2. Files between folder windows and the desktop go without the mouse, into other apps --to uses the real one
   desk.py type  <app> <text>            never presses Enter
-  desk.py key   <app> <ctrl+s|enter|...>
+  desk.py key   <app> <enter|ctrl+shift+s|w+d|...> [seconds]   several keys together, or held, use the real keyboard
   desk.py scroll <app> <x> <y> <lines>  negative: down
   desk.py forget                        takes all permissions back, the lasting ones too
   desk.py always                        shows which apps never ask
@@ -80,12 +80,19 @@ class KI(C.Structure): _fields_ = [('vk', W.WORD), ('scan', W.WORD), ('flags', W
 class IU(C.Union): _fields_ = [('mi', MI), ('ki', KI)]
 class IN(C.Structure): _anonymous_ = ('u',); _fields_ = [('type', W.DWORD), ('u', IU)]
 class LI(C.Structure): _fields_ = [('size', W.UINT), ('time', W.DWORD)]
+mine = 0
+def own():
+    global mine; mine = k.GetTickCount()
+def ours(i): return bool(mine) and -100 < i.time - mine <= 16  # the last input came from here, not from the person
 def send(*a):
     b = (IN * len(a))(*a)
     if u.SendInput(len(a), b, C.sizeof(IN)) != len(a): raise Stop('Windows refused the input')
+    own()
 def press(vk=0, scan=0, up=False): return IN(1, IU(ki=KI(vk, scan, (4 if scan else 0) | (2 if up else 0), 0, 0)))
 def mouse(flags, data=0): return IN(0, IU(mi=MI(0, 0, data & 0xFFFFFFFF, flags, 0, 0)))
-KEYS = dict(enter=13, tab=9, esc=27, escape=27, space=32, backspace=8, delete=46, home=36, end=35, pageup=33, pagedown=34, left=37, up=38, right=39, down=40, ctrl=17, shift=16, alt=18, **{f'f{i}': 111+i for i in range(1, 13)})
+KEYS = dict(enter=13, tab=9, esc=27, escape=27, space=32, backspace=8, delete=46, home=36, end=35, pageup=33, pagedown=34, left=37, up=38, right=39, down=40, ctrl=17, shift=16, alt=18, win=91, menu=93, capslock=20, insert=45, plus=0xBB, minus=0xBD, comma=0xBC, period=0xBE, numplus=0x6B, numminus=0x6D, nummultiply=0x6A, numdivide=0x6F, mute=0xAD, volumedown=0xAE, volumeup=0xAF, nexttrack=0xB0, previoustrack=0xB1, playpause=0xB3, **{f'num{i}': 0x60+i for i in range(10)}, **{f'f{i}': 111+i for i in range(1, 25)})
+FAR = {33, 34, 35, 36, 37, 38, 39, 40, 45, 46, 91, 93, 0x6F, *range(0xAD, 0xB4)}  # keys with the extended mark
+WINDOWS = {37, 38, 39, 40, 36, ord('D'), ord('M'), ord('E')}
 def corner():
     p = W.POINT(); u.GetCursorPos(C.byref(p))
     if p.x <= 2 and p.y <= 2: raise Stop('stopped: the mouse is in the top left corner')
@@ -93,7 +100,7 @@ def quiet(seconds=.8, wait=15):  # never in between somebody else's typing
     end = time.time() + wait
     while time.time() < end:
         corner(); i = LI(C.sizeof(LI), 0); u.GetLastInputInfo(C.byref(i))
-        if ((k.GetTickCount() - i.time) & 0xFFFFFFFF) > seconds * 1000: return
+        if ((k.GetTickCount() - i.time) & 0xFFFFFFFF) > seconds * 1000 or ours(i): return
         time.sleep(.1)
     raise Stop('the person is using the computer, nothing done')
 def still(h, app):
@@ -128,7 +135,7 @@ def apart(h, app):  # two people in one window would get into each other's way
     if u.IsIconic(h): raise Stop('the window is minimized, it has to be open (others may cover it)')
     if u.GetForegroundWindow() == h:
         i = LI(C.sizeof(LI), 0); u.GetLastInputInfo(C.byref(i))
-        if ((k.GetTickCount() - i.time) & 0xFFFFFFFF) < 2000: raise Stop('the person is using this window right now, stopped')
+        if ((k.GetTickCount() - i.time) & 0xFFFFFFFF) < 2000 and not ours(i): raise Stop('the person is using this window right now, stopped')
 def post(h, m, w, l):
     if not u.PostMessageW(h, m, w, l & 0xFFFFFFFF): raise Stop('the window does not take messages')
 def deep(h, x, y):  # the control at this place, and the place inside of it
@@ -175,9 +182,10 @@ def back_type(h, app, text):
         apart(h, app); c = keyboard(h); e = text[i:i+8].encode('utf-16-le')
         for j in range(0, len(e), 2): post(c, 0x102, int.from_bytes(e[j:j+2], 'little'), 1); time.sleep(.004)
         time.sleep(.03)
+def alone(key): key = key.lower(); return '+' not in key and (key in KEYS and key not in ('ctrl', 'shift', 'alt', 'win', 'capslock') and KEYS[key] < 0xAD or len(key) == 1 and key.isascii() and key.isalnum())
 def back_key(h, app, key):
-    if '+' in key or key.lower() not in KEYS or key.lower() in ('ctrl', 'shift', 'alt'): raise Stop('only single keys in the background, use --front for this one')
-    apart(h, app); v = KEYS[key.lower()]; c = keyboard(h); l = 1 | u.MapVirtualKeyW(v, 0) << 16 | (0x1000000 if 33 <= v <= 46 else 0); post(c, 0x100, v, l)
+    if not alone(key): raise Stop('only single keys in the background, use --front for this one')
+    apart(h, app); v = codes(key)[0]; c = keyboard(h); l = 1 | u.MapVirtualKeyW(v, 0) << 16 | (0x1000000 if v in FAR else 0); post(c, 0x100, v, l)
     time.sleep(.03); post(c, 0x101, v, l | 0xC0000000)
 def back_scroll(h, app, x, y, n, show): apart(h, app); c, a, b, sx, sy = deep(h, x, y); ghost(sx, sy, show, 'arrow'); c = h if program_class(h).startswith('Chrome_') else c; post(c, 0x20A, (n * 120 & 0xFFFF) << 16, sy << 16 | sx & 0xFFFF)
 
@@ -249,13 +257,30 @@ def drag(h, app, x, y, h2, app2, x2, y2, hold):
         if not ok: send(press(27), press(27, up=True)); time.sleep(.1)
         send(mouse(4)); time.sleep(.1)
         if hold: send(press(KEYS[hold], up=True))
-def combo(h, app, keys):
+def codes(keys):  # ctrl+shift+s, w+d, ctrl+plus: any number of keys
     v = []
     for n in keys.lower().split('+'):
         if n in KEYS: v.append(KEYS[n])
-        elif len(n) == 1 and n.isalnum(): v.append(ord(n.upper()))
-        else: raise Stop(f'unknown key {n}')
-    still(h, app); send(*[press(x) for x in v], *[press(x, up=True) for x in reversed(v)])
+        elif len(n) == 1 and n.isascii() and n.isalnum(): v.append(ord(n.upper()))
+        elif len(n) == 1 and (c := u.VkKeyScanW(ord(n))) not in (-1, 0xFFFF): v += [16] * bool(c & 0x100) + [c & 0xFF]  # where this sign is on the keyboard of the person
+        else: raise Stop(f'unknown key {n or "+ (it is called plus)"}')
+    v = list(dict.fromkeys(v))
+    if 91 in v and (len(v) < 2 or not set(v) <= {91, 16, *WINDOWS}): raise Stop('with the Windows key only the arrows, home, d, m and e')  # not the start menu or Run: they start programs
+    return v
+def tap(vk, up=False): return IN(1, IU(ki=KI(vk, u.MapVirtualKeyW(vk, 0), (1 if vk in FAR else 0) | (2 if up else 0), 0, 0)))  # with the place on the keyboard, games look at that
+def combo(h, app, keys, seconds=0.):
+    if not 0 <= seconds <= 10: raise Stop('keys can be held for 10 seconds at most')
+    v, down = codes(keys), []; still(h, app)
+    try:
+        for x in v: down.append(x); send(tap(x)); time.sleep(.015)
+        end, again = time.time() + max(seconds, .04), time.time() + .5
+        while time.time() < end:
+            if seconds: still(h, app)
+            if time.time() >= again and v[-1] not in (16, 17, 18, 91): send(tap(v[-1])); again = time.time() + .035  # a held key repeats
+            time.sleep(.01)
+    finally:  # never leave a key down
+        for x in reversed(down): u.SendInput(1, C.byref(tap(x, True)), C.sizeof(IN))
+        own()
 
 def run(a):
     real, show = '--front' in a, '--hidden' not in a; a = [x for x in a if x not in ('--front', '--hidden')]
@@ -269,6 +294,7 @@ def run(a):
     app, a = a[0], a[1:]; h = find(app); permit(h); out = 'done'
     if to: h2 = find(to); permit(h2)
     if c == 'drag': x, y, x2, y2 = map(int, a[:4]); hold = a[4] if len(a) > 4 else ''
+    if c == 'key' and (len(a) > 1 or not alone(a[0])): real = True
     moved = None
     if c == 'drag' and not real:
         if program(h) == 'explorer' and (not to or program(h2) == 'explorer'):
@@ -295,7 +321,7 @@ def run(a):
             for _ in range(2 if how == 'double' else 1): send(mouse(dn), mouse(up)); time.sleep(.06)
         elif c == 'hover': point(h, int(a[0]), int(a[1])); send(mouse(1))
         elif c == 'type': write(h, app, a[0])
-        elif c == 'key': combo(h, app, a[0])
+        elif c == 'key': combo(h, app, a[0], float(a[1]) if len(a) > 1 else 0.)
         else: point(h, int(a[0]), int(a[1])); still(h, app); send(mouse(0x800, int(a[2]) * 120))
     with open(LOG, 'a', encoding='utf-8') as f: f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {c} {app} {len(a[0]) if c == 'type' else ' '.join(a)}{' characters' if c == 'type' else ''}{' to ' + to if to else ''}\n")
     return out
