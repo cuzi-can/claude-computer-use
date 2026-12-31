@@ -3,6 +3,8 @@ allowed.json
 always.json
 state.json
 voice.json
+voice.json.new
+gpu/
 log.txt
 shot.png
 __pycache__/

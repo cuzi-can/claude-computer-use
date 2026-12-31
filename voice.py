@@ -4,7 +4,7 @@ It works invisibly in a session of its own (alone.py), also while a Claude Code 
   voice.py          runs in the background (start it with pythonw)
   voice.py stop     ends it
 
-The icon next to the clock opens a box to type a request instead. It is treated like a spoken one.
+The icon next to the clock opens a box to type a request instead, and a right click on it chooses between Opus and Sonnet. It is treated like a spoken one.
 Esc while speaking throws it away. The microphone is only open while the key is held. The speech is turned into text on this computer, no sound is saved or sent.
 With "chat": true in voice.json the request is typed into the open Claude Code chat instead, if there is one. It only types when the box of the chat is empty and waiting. Otherwise, for example when Claude Code asks a question, nothing is typed and the text goes to the clipboard.
 Settings: voice.json"""
@@ -12,7 +12,7 @@ import sys, os, json, time, threading, subprocess, ctypes as C
 from ctypes import wintypes as W
 import numpy as np
 import alone, tray
-HERE = os.path.dirname(os.path.abspath(__file__)); CONF = dict(chat=False, session='', hold=2.0, longest=120, model='small.en', words='Claude, Discord, Steam, Firefox, GitHub, Downloads', tail=f'[spoken; for apps use Computer Use: {os.path.join(HERE, "desk.py")}]')
+HERE = os.path.dirname(os.path.abspath(__file__)); CONF = dict(gpu=True, chat=False, session='', hold=2.0, longest=120, model='small.en', words='Claude, Discord, Steam, Firefox, GitHub, Downloads', tail=f'[spoken; for apps use Computer Use: {os.path.join(HERE, "desk.py")}]')
 try: CONF.update(json.load(open(os.path.join(HERE, 'voice.json'), encoding='utf-8')))
 except OSError: pass
 k, u = C.WinDLL('kernel32', use_last_error=True), C.WinDLL('user32'); u.GetForegroundWindow.restype = W.HWND; RCTRL, ESC, QUIT = 0xA3, 0x1B, 'ClaudeVoiceStop'
@@ -58,7 +58,14 @@ def load():
     global model, used
     with lock:
         used = time.time()
-        if model is None: os.environ['HF_HUB_DISABLE_SYMLINKS_WARNING'] = '1'; from faster_whisper import WhisperModel; model = WhisperModel(CONF['model'], device='cpu', compute_type='int8', cpu_threads=max(4, os.cpu_count() // 2))
+        if model is None:
+            os.environ['HF_HUB_DISABLE_SYMLINKS_WARNING'] = '1'; from faster_whisper import WhisperModel
+            try:  # the same model on the graphics card, if there is one and its libraries are in the folder gpu
+                if not CONF['gpu']: raise OSError
+                for d in ('cublas', 'cudnn'): os.add_dll_directory(os.path.join(HERE, 'gpu', 'nvidia', d, 'bin'))
+                for d in (r'cublas\bin\cublasLt64_12.dll', r'cublas\bin\cublas64_12.dll', r'cudnn\bin\cudnn64_9.dll'): C.WinDLL(os.path.join(HERE, 'gpu', 'nvidia', d))  # before the first try: a try without them blocks all later ones
+                m = WhisperModel(CONF['model'], device='cuda', compute_type='float16'); list(m.transcribe(np.zeros(16000, np.float32), language='en')[0]); model = m
+            except Exception: model = WhisperModel(CONF['model'], device='cpu', compute_type='int8', cpu_threads=os.cpu_count())
     return model
 def hear(a, rate):
     if len(a) < rate * .4 or np.abs(a).max() < .01: return ''
@@ -78,7 +85,7 @@ def main():
     def back(w):  # the panel is only looked at, whatever was in front stays there
         if w.value and u.GetForegroundWindow() != w.value: p = W.DWORD(); u.GetWindowThreadProcessId(W.HWND(u.GetForegroundWindow()), C.byref(p)); p.value == os.getpid() and u.SetForegroundWindow(w)
     r.after(50, lambda: back(front))
-    S = dict(state='idle', since=0, mic=None, hide=0, was=False, cancel=False)
+    S = dict(state='idle', since=0, mic=None, hide=0, was=False, cancel=False, early=False)
     def size(w, n): f.place_configure(width=w-4, height=n-4); head.place_configure(width=w-40); body.place_configure(width=w-40, height=n-72); r.geometry(f'{w}x{n}+{(r.winfo_screenwidth()-w)//2}+{r.winfo_screenheight()-n-90}'); r.update_idletasks()
     def fit():  # as high as the text needs, and wider when it would get too high
         w = X
@@ -124,22 +131,28 @@ def main():
         entry.delete('1.0', 'end'); close_box(); S.update(state='work', cancel=False); threading.Thread(target=work, args=(None, 0, t), daemon=True).start(); return 'break'
     tk.Button(qf, text='Send', command=submit, bg='#e8722a', fg='#15161d', activebackground='#ff8f4a', relief='flat', font=('Segoe UI Semibold', 10)).place(x=BW-100, y=122, width=80, height=28)
     entry.bind('<Return>', submit); entry.bind('<Shift-Return>', lambda e: None); q.bind('<Escape>', close_box); S['box'] = False
-    icon = tray.Tray('Claude: click to type a request', lambda: S.update(box=True))
+    names, tip = list(alone.MODELS), lambda: f'Claude, {alone.model()}: click to type a request'; S['news'] = None
+    def chosen(n):  # in the thread of the icon
+        try:
+            if names[n] != alone.model(): alone.choose(names[n]); icon.name(tip()); S['news'] = ('Now using ' + names[n], 'The request that is running still ends with the other one.' if alone.running() else 'From the next request on.')
+        except (OSError, ValueError, TypeError) as e: S['news'] = ('The model was not changed', f'voice.json: {e}'[:160])
+    icon = tray.Tray(tip(), lambda: S.update(box=True), lambda: [(n, n == alone.model()) for n in names], chosen)
     def tick():
         global model
         if S['box']: S['box'] = False; open_box()
+        if S['news'] and S['state'] in ('idle', 'work'): (a, b), S['news'] = S['news'], None; show(a, b, 3)
         now, on = time.time(), down(RCTRL); st = S['state']
-        if k.WaitForSingleObject(stop, 0) == 0: alone.cancel(); icon.close(); r.destroy(); return
+        if k.WaitForSingleObject(stop, 0) == 0: alone.close(); icon.close(); r.destroy(); return
         if alone.running() and not alone.stopped: p = W.POINT(); u.GetCursorPos(C.byref(p)); p.x <= 2 and p.y <= 2 and threading.Thread(target=alone.cancel, daemon=True).start()
         if st == 'work' and on and not S['was']: S['cancel'] = True  # pressed again, not still held
         S['was'] = on
         if S['cancel'] and st == 'work' and alone.running() and not alone.stopped: threading.Thread(target=alone.cancel, daemon=True).start()
-        if st == 'idle' and on: S.update(state='wait', since=now)
+        if st == 'idle' and on: S.update(state='wait', since=now, early=False)
         elif st == 'wait':
             if not on: S['state'] = 'idle'
             elif any(down(v) for v in range(1, 255) if v not in (0x11, RCTRL)): S['state'] = 'other'  # it is a shortcut, or a game
+            elif now - S['since'] >= .4 and not S['early']: S['early'] = True; threading.Thread(target=load, daemon=True).start()  # so that it is there when the person has spoken
             elif now - S['since'] >= CONF['hold']:
-                threading.Thread(target=load, daemon=True).start()
                 try: S['mic'] = Mic(); S.update(state='listen', since=now); show('Listening...', 'Let go to send, Esc to cancel.\n' + S['mic'].name); bar.place(x=18, y=Y-20, width=2, height=5)
                 except Exception as e: S['state'] = 'other'; show('No microphone', str(e)[:160], 6)
         elif st == 'other' and not on: S['state'] = 'idle'
@@ -150,8 +163,8 @@ def main():
         if S['hide'] and now > S['hide']: gone()
         if model is not None and S['state'] == 'idle' and now - used > 300: model = None  # gives the memory back
         r.after(20, tick)
-    r.after(20, tick); r.mainloop()
+    threading.Thread(target=alone.warm, daemon=True).start(); r.after(20, tick); r.mainloop()
 if __name__ == '__main__':
     if sys.argv[1:] == ['stop']: e = k.OpenEventW(2, False, QUIT); print('stopped' if e and k.SetEvent(W.HANDLE(e)) else 'was not running')
     elif sys.argv[1:]: print(__doc__)
-    else: main()
+    else: main(); os._exit(0)  # everything is closed by now, and the graphics card library crashes in a normal exit

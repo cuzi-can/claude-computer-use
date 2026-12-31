@@ -11,7 +11,9 @@ An unofficial hobby project, not affiliated with or endorsed by Anthropic.
 
 - **Voice:** hold right Ctrl for two seconds, speak, let go. Speech becomes text on your own computer.
 - **Typing:** click the orange cursor icon next to the clock (under "Show hidden icons") and type the request instead.
-- **A session of its own:** it runs next to an open Claude Code chat, without waiting for it.
+- **A session of its own:** it runs next to an open Claude Code chat, without waiting for it. Every request starts fresh, without memory of earlier ones.
+- **Quick:** a Claude is already started and waiting, and it can do several clear steps in one go.
+- **Opus or Sonnet:** right-click the icon to choose the model.
 - **Works in the background:** clicks, typing and scrolling go straight to the window, so your mouse and keyboard stay free. An orange cursor shows where Claude is.
 - **Moves files** between folder windows and the desktop without your mouse. It never replaces an existing file there.
 - **Drags** other things, hovers, and presses key combinations.
@@ -29,7 +31,21 @@ pip install -r requirements.txt
 wscript start-voice.vbs
 ```
 
-The first voice command downloads the speech model. To start it with Windows, put a shortcut to `start-voice.vbs` into your Startup folder (`shell:startup`).
+The first voice command downloads the speech model.
+
+### Faster speech recognition (optional)
+
+With an NVIDIA graphics card, speech recognition can run there, with the same model. This puts the libraries (about 1.8 GB) into the folder `gpu`:
+
+```
+pip install --no-user --no-deps --target gpu nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10"
+```
+
+Without them it uses the processor. In the author's tests a short sentence took 0.1 to 0.2 seconds on an RTX 3080 and about 1.5 seconds on the processor.
+
+### Start with Windows
+
+To start it with Windows, put a shortcut to `start-voice.vbs` into your Startup folder (`shell:startup`).
 
 ## Use
 
@@ -37,6 +53,7 @@ The first voice command downloads the speech model. To start it with Windows, pu
 |---|---|
 | Give a command | Hold right Ctrl for two seconds, speak, let go |
 | Type a command | Click the icon next to the clock, type, Enter |
+| Choose the model | Right-click the icon |
 | Cancel while speaking | Esc |
 | Stop Claude while it works | Tap right Ctrl, or push the mouse into the top left corner |
 | Without voice | `python alone.py "which windows are open?"` |
@@ -49,7 +66,7 @@ It handles one request at a time. To have requests typed into an open Claude Cod
 Create `voice.json` next to `voice.py`. Everything is optional:
 
 ```json
-{ "hold": 2.0, "longest": 120, "model": "small.en", "chat": false, "words": "names it should recognize, separated by commas" }
+{ "hold": 2.0, "longest": 120, "model": "small.en", "chat": false, "gpu": true, "words": "names it should recognize, separated by commas" }
 ```
 
 ## Shell access (off by default)
@@ -60,12 +77,12 @@ Without it, Claude can only use apps that are already open. To let it open apps 
 { "shell": true }
 ```
 
-**Claude can then run any PowerShell command with your user rights, without asking.** Every command is written to `log.txt`. It applies from the next request; remove the line to turn it off again.
+**Claude can then run any PowerShell command with your user rights, without asking.** Every command is written to `log.txt`. Restart it after changing this (`python voice.py stop`, then `wscript start-voice.vbs`). Remove the line and restart to turn it off again.
 
 ## Privacy
 
 - Sound is not saved or sent. The text of your request goes to Claude, with pictures of the windows it looks at, file names and command output.
-- Requests count towards your Claude usage.
+- Requests count towards your Claude usage. The Claude that waits costs nothing until you ask something.
 - `log.txt` keeps every action and shell command on your computer. For typed text it only notes the length.
 - `python desk.py forget` takes back all app permissions.
 
@@ -84,7 +101,7 @@ Without it, Claude can only use apps that are already open. To let it open apps 
 | | |
 |---|---|
 | `voice.py` | Key, microphone, speech to text, panel |
-| `tray.py` | The icon next to the clock |
+| `tray.py` | The icon next to the clock and its menu |
 | `alone.py` | Starts Claude invisibly for one request |
 | `desk_mcp.py` | The tools that Claude gets (MCP server) |
 | `desk.py` | Windows, pictures, clicks, keys, permissions |
