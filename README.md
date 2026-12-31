@@ -11,7 +11,7 @@ An unofficial hobby project, not affiliated with or endorsed by Anthropic.
 
 - **Voice:** hold right Ctrl for two seconds, speak, let go. Speech becomes text on your own computer.
 - **Typing:** click the orange cursor icon next to the clock (under "Show hidden icons") and type the request instead.
-- **A session of its own:** it runs next to an open Claude Code chat, without waiting for it. Every request starts fresh, without memory of earlier ones.
+- **A session of its own:** it runs next to an open Claude Code chat, without waiting for it. It remembers earlier requests, so "now close it" works.
 - **Quick:** a Claude is already started and waiting, and it can do several clear steps in one go.
 - **Opus or Sonnet:** right-click the icon to choose the model.
 - **Works in the background:** clicks, typing and scrolling go straight to the window, so your mouse and keyboard stay free. An orange cursor shows where Claude is.
@@ -78,6 +78,12 @@ Without it, Claude can only use apps that are already open. To let it open apps 
 ```
 
 **Claude can then run any PowerShell command with your user rights, without asking.** Every command is written to `log.txt`. Restart it after changing this (`python voice.py stop`, then `wscript start-voice.vbs`). Remove the line and restart to turn it off again.
+
+## Memory
+
+All requests go into one chat until it has about 300,000 tokens; the next request then starts a new one. Restarting the program starts a new chat too. Stopping a request or changing the model does not.
+
+A long chat uses more of your Claude usage and can be slower, because it is read again at every step. After a longer break that is not discounted. For less, lower `MEMORY` at the top of `alone.py`; with `MEMORY = 1` every request starts fresh.
 
 ## Privacy
 
